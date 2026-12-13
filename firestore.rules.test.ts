@@ -1,0 +1,81 @@
+/**
+ * Payload-First Security TDD Test Suite for XH Fashion Firestore Rules.
+ * Validates Dirty Dozen invariants against @firebase/rules-unit-testing when run with Firebase Emulator.
+ */
+
+export const DIRTY_DOZEN_PAYLOADS = [
+  {
+    name: 'Shadow field injection on order create',
+    collection: 'orders',
+    operation: 'create',
+    payload: {
+      orderNumber: 'XH-999999',
+      customerName: 'Test Buyer',
+      phone: '01712345678',
+      address: 'House 12, Road 4, Dhanmondi, Dhaka',
+      paymentMethod: 'COD',
+      items: [{ productId: 'p1', name: 'Kurti', price: 1200, quantity: 1 }],
+      subtotal: 1200,
+      deliveryCharge: 80,
+      total: 1280,
+      status: 'Pending',
+      isPaid: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Forged initial order status',
+    collection: 'orders',
+    operation: 'create',
+    payload: {
+      orderNumber: 'XH-999998',
+      customerName: 'Test Buyer',
+      phone: '01712345678',
+      address: 'House 12, Road 4, Dhanmondi, Dhaka',
+      paymentMethod: 'COD',
+      items: [{ productId: 'p1', name: 'Kurti', price: 1200, quantity: 1 }],
+      subtotal: 1200,
+      deliveryCharge: 80,
+      total: 1280,
+      status: 'Delivered',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Invalid Bangladeshi phone number',
+    collection: 'orders',
+    operation: 'create',
+    payload: {
+      orderNumber: 'XH-999997',
+      customerName: 'Test Buyer',
+      phone: '99912345678',
+      address: 'Dhaka, Bangladesh',
+      paymentMethod: 'COD',
+      items: [{ productId: 'p1', name: 'Kurti', price: 1200, quantity: 1 }],
+      subtotal: 1200,
+      deliveryCharge: 80,
+      total: 1280,
+      status: 'Pending',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'DBBL payment missing transactionId',
+    collection: 'orders',
+    operation: 'create',
+    payload: {
+      orderNumber: 'XH-999996',
+      customerName: 'Test Buyer',
+      phone: '01712345678',
+      address: 'Dhaka, Bangladesh',
+      paymentMethod: 'DBBL',
+      transactionId: '',
+      items: [{ productId: 'p1', name: 'Kurti', price: 1200, quantity: 1 }],
+      subtotal: 1200,
+      deliveryCharge: 80,
+      total: 1280,
+      status: 'Pending',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+];

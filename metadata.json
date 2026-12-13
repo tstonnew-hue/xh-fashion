@@ -1,0 +1,6 @@
+{
+  "name": "XH Fashion",
+  "description": "Modern fashion e-commerce storefront for Bangladesh with curated collections, Taka pricing, Cash on Delivery & DBBL checkout, and real-time admin control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
