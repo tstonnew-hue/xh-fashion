@@ -44,7 +44,7 @@
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
-        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 450000 },
         "sortOrder": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -53,16 +53,15 @@
     },
     "Order": {
       "title": "Order",
-      "description": "A customer checkout order.",
+      "description": "A customer checkout order with encrypted PII envelopes.",
       "type": "object",
       "properties": {
         "orderNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
-        "customerName": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "phone": { "type": "string", "minLength": 11, "maxLength": 11, "pattern": "^01[3-9][0-9]{8}$" },
-        "address": { "type": "string", "minLength": 5, "maxLength": 500 },
-        "email": { "type": "string", "maxLength": 160 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "phoneHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+        "encryptedForAdmin": { "type": "string", "minLength": 10, "maxLength": 8000 },
+        "encryptedForCustomer": { "type": "string", "minLength": 10, "maxLength": 8000 },
         "paymentMethod": { "type": "string", "enum": ["COD", "DBBL"] },
-        "transactionId": { "type": "string", "maxLength": 120 },
         "items": { "type": "array" },
         "subtotal": { "type": "number" },
         "deliveryCharge": { "type": "number" },
@@ -76,9 +75,9 @@
       },
       "required": [
         "orderNumber",
-        "customerName",
-        "phone",
-        "address",
+        "phoneHash",
+        "encryptedForAdmin",
+        "encryptedForCustomer",
         "paymentMethod",
         "items",
         "subtotal",
@@ -91,7 +90,7 @@
     },
     "StoreSettings": {
       "title": "StoreSettings",
-      "description": "Global storefront configuration editable by admin.",
+      "description": "Global storefront configuration, Site Builder theme, sections, lookbook posts, and spotlight pop-up config.",
       "type": "object",
       "properties": {
         "deliveryCharge": { "type": "number" },
@@ -105,6 +104,24 @@
         "contactPhone": { "type": "string", "maxLength": 40 },
         "contactEmail": { "type": "string", "maxLength": 160 },
         "contactAddress": { "type": "string", "maxLength": 240 },
+        "popupEnabled": { "type": "boolean" },
+        "popupIntervalSeconds": { "type": "number" },
+        "popupDurationSeconds": { "type": "number" },
+        "popupTitle": { "type": "string", "maxLength": 80 },
+        "popupOfferText": { "type": "string", "maxLength": 120 },
+        "popupCountdownMinutes": { "type": "number" },
+        "popupAnimation": { "type": "string", "enum": ["slide-up", "scale-pop", "float-glow"] },
+        "popupProductIds": { "type": "array" },
+        "themePreset": { "type": "string", "enum": ["navy", "black", "light", "custom"] },
+        "themeBgColor": { "type": "string", "maxLength": 16 },
+        "themeSurfaceColor": { "type": "string", "maxLength": 16 },
+        "themeAccentColor": { "type": "string", "maxLength": 16 },
+        "themeTextColor": { "type": "string", "maxLength": 16 },
+        "heroLayout": { "type": "string", "enum": ["split-right", "split-left", "centered"] },
+        "sectionOrder": { "type": "array" },
+        "sectionVisibility": { "type": "object" },
+        "sectionTitles": { "type": "object" },
+        "editorialPosts": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -114,6 +131,69 @@
         "bannerImages",
         "updatedAt"
       ]
+    },
+    "CustomerRecord": {
+      "title": "CustomerRecord",
+      "description": "Encrypted customer profile keyed by SHA-256 hash of Bangladeshi phone number.",
+      "type": "object",
+      "properties": {
+        "salt": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "encryptedProfile": { "type": "string", "minLength": 16, "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["salt", "encryptedProfile", "createdAt"]
+    },
+    "CustomerEmailIndex": {
+      "title": "CustomerEmailIndex",
+      "description": "Maps SHA-256 email hash to customer phone key without storing plaintext email.",
+      "type": "object",
+      "properties": {
+        "customerKey": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerKey", "createdAt"]
+    },
+    "AdminGatePublic": {
+      "title": "AdminGatePublic",
+      "description": "Public salt and RSA-OAEP public key for encrypting admin order envelopes.",
+      "type": "object",
+      "properties": {
+        "salt": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "rsaPublicKeyJwk": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["salt", "rsaPublicKeyJwk", "createdAt"]
+    },
+    "AdminGateSecret": {
+      "title": "AdminGateSecret",
+      "description": "Server-only unreadable salted SHA-256 passcode verifier.",
+      "type": "object",
+      "properties": {
+        "verifier": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["verifier", "createdAt"]
+    },
+    "AdminVault": {
+      "title": "AdminVault",
+      "description": "AES-GCM encrypted RSA private key unlocked only by proving the matching SHA-256 passcode verifier.",
+      "type": "object",
+      "properties": {
+        "encryptedPrivateKey": { "type": "string", "maxLength": 8000 },
+        "iv": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["encryptedPrivateKey", "iv", "createdAt"]
+    },
+    "AdminProof": {
+      "title": "AdminProof",
+      "description": "Atomic batch proof verifying admin passcode on catalog/settings/order mutations.",
+      "type": "object",
+      "properties": {
+        "verifier": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "ts": { "type": "string", "format": "date-time" }
+      },
+      "required": ["verifier", "ts"]
     },
     "AdminUser": {
       "title": "AdminUser",
@@ -138,11 +218,31 @@
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer orders creatable by anyone; readable, updatable, and deletable only by admin."
+      "description": "Customer orders creatable by shoppers with encrypted PII envelopes; updatable and deletable only by admin."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
-      "description": "Publicly readable store settings (delivery charge, DBBL account, banners) writable only by admin."
+      "description": "Publicly readable store settings and Site Builder configuration writable only by admin."
+    },
+    "/customers/{customerKey}": {
+      "schema": { "$ref": "#/entities/CustomerRecord" },
+      "description": "Encrypted customer profile records."
+    },
+    "/customerEmailIndex/{emailHash}": {
+      "schema": { "$ref": "#/entities/CustomerEmailIndex" },
+      "description": "Email-to-customer lookup hashes."
+    },
+    "/adminGate/{docId}": {
+      "schema": { "$ref": "#/entities/AdminGatePublic" },
+      "description": "Admin gate public salt/RSA key and unreadable secret verifier."
+    },
+    "/adminVault/{verifier}": {
+      "schema": { "$ref": "#/entities/AdminVault" },
+      "description": "Encrypted admin RSA private key readable only with matching verifier."
+    },
+    "/adminProofs/{proofId}": {
+      "schema": { "$ref": "#/entities/AdminProof" },
+      "description": "Atomic batch passcode verification document."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },

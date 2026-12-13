@@ -10,9 +10,14 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { isSafeUrl } from '../../utils/format';
 import { uploadAdminImage } from '../../utils/storageUpload';
+import { AdminSession, saveSettingsInFirestore } from '../../utils/firestoreStore';
 import { ProductImage } from '../ProductImage';
 
-export function AdminSettingsTab({ adminToken }: { adminToken: string }) {
+export function AdminSettingsTab({
+  adminSession,
+}: {
+  adminSession: AdminSession;
+}) {
   const { settings, refreshCatalog, showToast } = useStore();
 
   const [deliveryCharge, setDeliveryCharge] = useState(
@@ -70,8 +75,10 @@ export function AdminSettingsTab({ adminToken }: { adminToken: string }) {
     try {
       for (const file of Array.from(files).slice(0, remaining)) {
         setUploadingPct(10);
-        const url = await uploadAdminImage(file, adminToken, (pct) =>
-          setUploadingPct(pct),
+        const url = await uploadAdminImage(
+          file,
+          adminSession.verifier,
+          (pct) => setUploadingPct(pct),
         );
         setBannerImages((prev) => [...prev, url].slice(0, 6));
       }
@@ -118,13 +125,9 @@ export function AdminSettingsTab({ adminToken }: { adminToken: string }) {
 
     setSaving(true);
     try {
-      const res = await fetch('/api/admin/settings', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
+      await saveSettingsInFirestore(
+        adminSession,
+        {
           deliveryCharge: deliveryNum,
           freeShippingThreshold: freeNum,
           dbblAccountNumber: dbblAccountNumber.trim().slice(0, 80),
@@ -136,12 +139,9 @@ export function AdminSettingsTab({ adminToken }: { adminToken: string }) {
           contactPhone: contactPhone.trim().slice(0, 40),
           contactEmail: contactEmail.trim().slice(0, 160),
           contactAddress: contactAddress.trim().slice(0, 240),
-        }),
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to save settings.');
-      }
+        },
+        settings,
+      );
       showToast('Store settings saved', 'success');
       await refreshCatalog();
     } catch (err) {

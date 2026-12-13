@@ -22,6 +22,13 @@ import { AdminCategoriesTab } from '../components/admin/AdminCategoriesTab';
 import { AdminSettingsTab } from '../components/admin/AdminSettingsTab';
 import { AdminPopupTab } from '../components/admin/AdminPopupTab';
 import { AdminBuilderTab } from '../components/admin/AdminBuilderTab';
+import {
+  AdminSession,
+  claimAdminPinInFirestore,
+  fetchAdminOrdersFromFirestore,
+  getAdminGateStatus,
+  verifyAdminPinInFirestore,
+} from '../utils/firestoreStore';
 
 type AdminTab =
   | 'overview'
@@ -31,14 +38,14 @@ type AdminTab =
   | 'categories'
   | 'popup'
   | 'settings';
-type PinMode = 'loading' | 'unset' | 'env' | 'claimed';
+type PinMode = 'loading' | 'unset' | 'ready';
 
 export function AdminPage() {
   const { products, showToast } = useStore();
 
   // In-memory PIN gate session (never persisted in localStorage/sessionStorage)
   const [pinMode, setPinMode] = useState<PinMode>('loading');
-  const [pinToken, setPinToken] = useState<string | null>(null);
+  const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -46,20 +53,18 @@ export function AdminPage() {
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [orders, setOrders] = useState<Order[]>([]);
-  const [customerCount, setCustomerCount] = useState(0);
   const [ordersLoading, setOrdersLoading] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/admin/pin-status')
-      .then((res) => res.json())
-      .then((data: { configured?: boolean; mode?: 'env' | 'claimed' | 'unset' }) => {
+    getAdminGateStatus()
+      .then((res) => {
         if (!active) return;
-        setPinMode(data.mode || (data.configured ? 'claimed' : 'unset'));
+        setPinMode(res.configured ? 'ready' : 'unset');
       })
       .catch(() => {
         if (!active) return;
-        setPinMode('claimed');
+        setPinMode('ready');
       });
     return () => {
       active = false;
@@ -67,33 +72,11 @@ export function AdminPage() {
   }, []);
 
   const fetchOrders = useCallback(async () => {
-    if (!pinToken) return;
+    if (!adminSession) return;
     setOrdersLoading(true);
     try {
-      const res = await fetch('/api/admin/orders', {
-        headers: {
-          Authorization: `Bearer ${pinToken}`,
-        },
-      });
-      if (res.status === 401) {
-        setPinToken(null);
-        setOrders([]);
-        showToast('Admin session expired. Please unlock again.', 'info');
-        return;
-      }
-      if (!res.ok) {
-        throw new Error('Failed to load orders.');
-      }
-      const data = (await res.json()) as {
-        orders?: Order[];
-        customerCount?: number;
-      };
-      if (Array.isArray(data.orders)) {
-        setOrders(data.orders);
-      }
-      if (typeof data.customerCount === 'number') {
-        setCustomerCount(data.customerCount);
-      }
+      const loaded = await fetchAdminOrdersFromFirestore(adminSession);
+      setOrders(loaded);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Unable to fetch orders.',
@@ -102,21 +85,21 @@ export function AdminPage() {
     } finally {
       setOrdersLoading(false);
     }
-  }, [pinToken, showToast]);
+  }, [adminSession, showToast]);
 
   useEffect(() => {
-    if (!pinToken) {
+    if (!adminSession) {
       setOrders([]);
       return;
     }
     fetchOrders();
     const timer = window.setInterval(() => {
       fetchOrders();
-    }, 10000);
+    }, 15000);
     return () => {
       window.clearInterval(timer);
     };
-  }, [pinToken, fetchOrders]);
+  }, [adminSession, fetchOrders]);
 
   const metrics = useMemo(() => {
     const totalOrders = orders.length;
@@ -143,23 +126,18 @@ export function AdminPage() {
       }
       setVerifyingPin(true);
       try {
-        const res = await fetch('/api/admin/claim-pin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pin: pinInput }),
-        });
-        const data = (await res.json()) as { token?: string; error?: string };
-        if (!res.ok || !data.token) {
-          setPinError(data.error || 'Could not initialize access code.');
-          return;
-        }
-        setPinToken(data.token);
-        setPinMode('claimed');
+        const session = await claimAdminPinInFirestore(pinInput);
+        setAdminSession(session);
+        setPinMode('ready');
         setPinInput('');
         setConfirmPinInput('');
         showToast('Admin control panel unlocked', 'success');
-      } catch {
-        setPinError('Unable to reach verification server.');
+      } catch (err) {
+        setPinError(
+          err instanceof Error
+            ? err.message
+            : 'Could not initialize access code.',
+        );
       } finally {
         setVerifyingPin(false);
       }
@@ -168,34 +146,27 @@ export function AdminPage() {
 
     setVerifyingPin(true);
     try {
-      const res = await fetch('/api/admin/verify-pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: pinInput }),
-      });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setPinError(data.error || 'Incorrect access code.');
-        return;
-      }
-      setPinToken(data.token);
+      const session = await verifyAdminPinInFirestore(pinInput);
+      setAdminSession(session);
       setPinInput('');
       showToast('Admin control panel unlocked', 'success');
-    } catch {
-      setPinError('Unable to verify access code.');
+    } catch (err) {
+      setPinError(
+        err instanceof Error ? err.message : 'Unable to verify access code.',
+      );
     } finally {
       setVerifyingPin(false);
     }
   };
 
   const handleLock = () => {
-    setPinToken(null);
+    setAdminSession(null);
     setOrders([]);
     showToast('Admin panel locked', 'info');
   };
 
   // Single-Step Secret Numeric Access Code Gate (never displays or hints at digits)
-  if (!pinToken) {
+  if (!adminSession) {
     return (
       <div className="min-h-[75vh] bg-zinc-50 flex items-center justify-center px-4 py-12">
         <div className="max-w-sm w-full bg-white border border-zinc-200 rounded-3xl p-8 shadow-sm space-y-6">
@@ -285,7 +256,7 @@ export function AdminPage() {
               XH Fashion Control Panel
             </h1>
             <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
-              Storefront, Orders, Customer Accounts ({customerCount}) &amp; Spotlight Pop-up
+              Storefront, Orders, Site Builder &amp; Spotlight Pop-up
             </p>
           </div>
 
@@ -439,21 +410,27 @@ export function AdminPage() {
           </div>
         )}
 
-        {activeTab === 'builder' && <AdminBuilderTab adminToken={pinToken} />}
-        {activeTab === 'products' && <AdminProductsTab adminToken={pinToken} />}
+        {activeTab === 'builder' && (
+          <AdminBuilderTab adminSession={adminSession} />
+        )}
+        {activeTab === 'products' && (
+          <AdminProductsTab adminSession={adminSession} />
+        )}
         {activeTab === 'orders' && (
           <AdminOrdersTab
-            adminToken={pinToken}
+            adminSession={adminSession}
             orders={orders}
             loading={ordersLoading}
             onRefresh={fetchOrders}
           />
         )}
         {activeTab === 'categories' && (
-          <AdminCategoriesTab adminToken={pinToken} />
+          <AdminCategoriesTab adminSession={adminSession} />
         )}
-        {activeTab === 'popup' && <AdminPopupTab adminToken={pinToken} />}
-        {activeTab === 'settings' && <AdminSettingsTab adminToken={pinToken} />}
+        {activeTab === 'popup' && <AdminPopupTab adminSession={adminSession} />}
+        {activeTab === 'settings' && (
+          <AdminSettingsTab adminSession={adminSession} />
+        )}
       </div>
     </div>
   );

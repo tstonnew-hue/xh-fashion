@@ -21,6 +21,7 @@ import {
   STARTER_CATEGORIES,
   STARTER_PRODUCTS,
 } from '../data/starterCatalog';
+import { fetchStorefrontFromFirestore } from '../utils/firestoreStore';
 
 const CART_STORAGE_KEY = 'xh_fashion_cart_v1';
 const WISHLIST_STORAGE_KEY = 'xh_fashion_wishlist_v1';
@@ -242,25 +243,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setCatalogLoading(true);
     setCatalogError(null);
     try {
-      const res = await fetch('/api/store');
-      if (!res.ok) {
-        throw new Error('Failed to load store data.');
-      }
-      const data = (await res.json()) as {
-        products?: Product[];
-        categories?: Category[];
-        settings?: StoreSettings;
-      };
-      if (Array.isArray(data.products)) setProducts(data.products);
-      if (Array.isArray(data.categories)) setCategories(data.categories);
-      if (data.settings) {
-        setSettings({
-          ...DEFAULT_SETTINGS,
-          ...data.settings,
-          dbblAccountNumber:
-            data.settings.dbblAccountNumber || DBBL_ACCOUNT_DEFAULT,
-        });
-      }
+      const data = await fetchStorefrontFromFirestore(DEFAULT_SETTINGS);
+      setProducts(data.products);
+      setCategories(data.categories);
+      setSettings(data.settings);
     } catch (err) {
       setCatalogError(
         err instanceof Error ? err.message : 'Unable to load store catalog.',

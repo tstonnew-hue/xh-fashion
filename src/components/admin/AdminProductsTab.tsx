@@ -19,6 +19,11 @@ import {
   parseColorOption,
 } from '../../utils/format';
 import { uploadAdminImage } from '../../utils/storageUpload';
+import {
+  AdminSession,
+  deleteProductInFirestore,
+  saveProductInFirestore,
+} from '../../utils/firestoreStore';
 import { ProductImage } from '../ProductImage';
 
 const PRESET_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Free Size'];
@@ -55,8 +60,13 @@ const EMPTY_FORM: ProductFormState = {
   onSale: false,
 };
 
-export function AdminProductsTab({ adminToken }: { adminToken: string }) {
-  const { products, categories, refreshCatalog, showToast } = useStore();
+export function AdminProductsTab({
+  adminSession,
+}: {
+  adminSession: AdminSession;
+}) {
+  const { products, categories, settings, refreshCatalog, showToast } =
+    useStore();
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -163,8 +173,10 @@ export function AdminProductsTab({ adminToken }: { adminToken: string }) {
     try {
       for (const file of selected) {
         setUploadingPct(10);
-        const url = await uploadAdminImage(file, adminToken, (pct) =>
-          setUploadingPct(pct),
+        const url = await uploadAdminImage(
+          file,
+          adminSession.verifier,
+          (pct) => setUploadingPct(pct),
         );
         setForm((prev) => ({
           ...prev,
@@ -246,40 +258,25 @@ export function AdminProductsTab({ adminToken }: { adminToken: string }) {
 
     setSaving(true);
     try {
-      const payload = {
-        name: form.name.trim().slice(0, 160),
-        category: form.category.trim().slice(0, 80),
-        price: priceNum,
-        oldPrice: oldPriceNum,
-        discount: computedDiscount,
-        description: form.description.trim().slice(0, 4000),
-        sizes: form.sizes.slice(0, 15),
-        colors: form.colors.slice(0, 15),
-        images: form.images.slice(0, 10),
-        stock: Math.round(stockNum),
-        featured: form.featured,
-        newArrival: form.newArrival,
-        onSale: form.onSale,
-      };
-
-      const url = editingId
-        ? `/api/admin/products/${editingId}`
-        : '/api/admin/products';
-      const method = editingId ? 'PUT' : 'POST';
-
-      const res = await fetch(url, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
+      await saveProductInFirestore(
+        adminSession,
+        {
+          name: form.name.trim().slice(0, 160),
+          category: form.category.trim().slice(0, 80),
+          price: priceNum,
+          oldPrice: oldPriceNum,
+          discount: computedDiscount,
+          description: form.description.trim().slice(0, 4000),
+          sizes: form.sizes.slice(0, 15),
+          colors: form.colors.slice(0, 15),
+          images: form.images.slice(0, 10),
+          stock: Math.round(stockNum),
+          featured: form.featured,
+          newArrival: form.newArrival,
+          onSale: form.onSale,
         },
-        body: JSON.stringify(payload),
-      });
-
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to save product.');
-      }
+        editingId || undefined,
+      );
 
       showToast(editingId ? 'Product updated' : 'Product added to store', 'success');
       setModalOpen(false);
@@ -296,16 +293,7 @@ export function AdminProductsTab({ adminToken }: { adminToken: string }) {
 
   const handleDelete = async (id: string) => {
     try {
-      const res = await fetch(`/api/admin/products/${id}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-        },
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to delete product.');
-      }
+      await deleteProductInFirestore(adminSession, id, settings);
       showToast('Product deleted', 'info');
       setConfirmDeleteId(null);
       await refreshCatalog();

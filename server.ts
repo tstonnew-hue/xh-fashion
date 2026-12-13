@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import express, { NextFunction, Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { readStoreDb, StoredCustomerRecord, writeStoreDb } from './server/storeDb';
+import { bootstrapFirestoreFromServer } from './server/bootstrapFirestore';
 import {
   Category,
   EditorialPost,
@@ -182,6 +183,9 @@ async function startServer() {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   }
   readStoreDb();
+  bootstrapFirestoreFromServer().catch((err) => {
+    console.warn('Firestore bootstrap skipped:', err instanceof Error ? err.message : err);
+  });
 
   const app = express();
   app.set('trust proxy', 1);

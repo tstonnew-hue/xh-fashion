@@ -3,6 +3,11 @@ import { RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Order, OrderStatus } from '../../types';
 import { useStore } from '../../context/StoreContext';
 import { formatFirestoreDate, formatTaka } from '../../utils/format';
+import {
+  AdminSession,
+  deleteOrderInFirestore,
+  updateOrderStatusInFirestore,
+} from '../../utils/firestoreStore';
 
 const ORDER_STATUSES: OrderStatus[] = [
   'Pending',
@@ -21,14 +26,14 @@ const STATUS_STYLE: Record<OrderStatus, string> = {
 };
 
 interface AdminOrdersTabProps {
-  adminToken: string;
+  adminSession: AdminSession;
   orders: Order[];
   loading: boolean;
   onRefresh: () => Promise<void>;
 }
 
 export function AdminOrdersTab({
-  adminToken,
+  adminSession,
   orders,
   loading,
   onRefresh,
@@ -53,18 +58,7 @@ export function AdminOrdersTab({
 
   const handleStatusChange = async (orderId: string, nextStatus: OrderStatus) => {
     try {
-      const res = await fetch(`/api/admin/orders/${orderId}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to update status.');
-      }
+      await updateOrderStatusInFirestore(adminSession, orderId, nextStatus);
       showToast(`Order marked as ${nextStatus}`, 'success');
       await onRefresh();
     } catch (err) {
@@ -77,16 +71,7 @@ export function AdminOrdersTab({
 
   const handleDeleteOrder = async (orderId: string) => {
     try {
-      const res = await fetch(`/api/admin/orders/${orderId}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-        },
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to delete order.');
-      }
+      await deleteOrderInFirestore(adminSession, orderId);
       setConfirmDeleteId(null);
       showToast('Order removed', 'info');
       await onRefresh();

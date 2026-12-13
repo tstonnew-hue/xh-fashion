@@ -23,6 +23,11 @@ import {
 } from '../../types';
 import { formatTaka } from '../../utils/format';
 import { uploadAdminImage } from '../../utils/storageUpload';
+import {
+  AdminSession,
+  saveProductInFirestore,
+  saveSettingsInFirestore,
+} from '../../utils/firestoreStore';
 import { buildThemeStyleVars, THEME_PRESETS } from '../../utils/theme';
 import { ProductImage } from '../ProductImage';
 
@@ -35,7 +40,11 @@ const SECTION_LABELS: Record<HomeSectionId, string> = {
   saleItems: 'Special Sale Offers',
 };
 
-export function AdminBuilderTab({ adminToken }: { adminToken: string }) {
+export function AdminBuilderTab({
+  adminSession,
+}: {
+  adminSession: AdminSession;
+}) {
   const { products, settings, refreshCatalog, showToast } = useStore();
 
   const [themePreset, setThemePreset] = useState<ThemePreset>(
@@ -221,7 +230,7 @@ export function AdminBuilderTab({ adminToken }: { adminToken: string }) {
     if (!file) return;
     setUploadingPostId(postId);
     try {
-      const url = await uploadAdminImage(file, adminToken);
+      const url = await uploadAdminImage(file, adminSession.verifier);
       updatePost(postId, { imageUrl: url });
       showToast('Post image uploaded', 'success');
     } catch (err) {
@@ -239,13 +248,9 @@ export function AdminBuilderTab({ adminToken }: { adminToken: string }) {
     e.preventDefault();
     setSavingBuilder(true);
     try {
-      const res = await fetch('/api/admin/settings', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
+      await saveSettingsInFirestore(
+        adminSession,
+        {
           themePreset,
           themeBgColor,
           themeSurfaceColor,
@@ -259,12 +264,9 @@ export function AdminBuilderTab({ adminToken }: { adminToken: string }) {
           sectionVisibility,
           sectionTitles,
           editorialPosts,
-        }),
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to publish site changes.');
-      }
+        },
+        settings,
+      );
       showToast('Website layout & theme published live!', 'success');
       await refreshCatalog();
     } catch (err) {
@@ -288,24 +290,25 @@ export function AdminBuilderTab({ adminToken }: { adminToken: string }) {
 
     setSavingProductId(product.id);
     try {
-      const res = await fetch(`/api/admin/products/${product.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
+      await saveProductInFirestore(
+        adminSession,
+        {
+          name: product.name,
+          category: product.category,
           price,
           oldPrice,
+          discount: product.discount || 0,
+          description: product.description,
+          sizes: product.sizes,
+          colors: product.colors,
+          images: product.images,
           stock,
           featured: draft.featured,
           onSale: draft.onSale,
-        }),
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Could not update product.');
-      }
+          newArrival: product.newArrival,
+        },
+        product.id,
+      );
       showToast(`${product.name} updated`, 'success');
       await refreshCatalog();
     } catch (err) {

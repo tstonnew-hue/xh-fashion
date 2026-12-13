@@ -19,6 +19,11 @@ import {
   validateBdPhone,
   validateEmailOptional,
 } from '../utils/format';
+import {
+  fetchCustomerOrdersFromFirestore,
+  loginCustomerInFirestore,
+  registerCustomerInFirestore,
+} from '../utils/firestoreStore';
 import { ProductImage } from '../components/ProductImage';
 
 const PROGRESS_STEPS: OrderStatus[] = [
@@ -70,25 +75,11 @@ export function AccountPage() {
   const [ordersLoading, setOrdersLoading] = useState(false);
 
   const fetchMyOrders = useCallback(async () => {
-    if (!customerToken) return;
+    if (!customer?.phone) return;
     setOrdersLoading(true);
     try {
-      const res = await fetch('/api/customer/orders', {
-        headers: {
-          Authorization: `Bearer ${customerToken}`,
-        },
-      });
-      if (res.status === 401) {
-        logoutCustomer();
-        return;
-      }
-      if (!res.ok) {
-        throw new Error('Could not load your orders.');
-      }
-      const data = (await res.json()) as { orders?: Order[] };
-      if (Array.isArray(data.orders)) {
-        setOrders(data.orders);
-      }
+      const loaded = await fetchCustomerOrdersFromFirestore(customer.phone);
+      setOrders(loaded);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Failed to load orders.',
@@ -97,21 +88,21 @@ export function AccountPage() {
     } finally {
       setOrdersLoading(false);
     }
-  }, [customerToken, logoutCustomer, showToast]);
+  }, [customer?.phone, showToast]);
 
   useEffect(() => {
-    if (!customerToken) {
+    if (!customerToken || !customer?.phone) {
       setOrders([]);
       return;
     }
     fetchMyOrders();
     const timer = window.setInterval(() => {
       fetchMyOrders();
-    }, 12000);
+    }, 15000);
     return () => {
       window.clearInterval(timer);
     };
-  }, [customerToken, fetchMyOrders]);
+  }, [customerToken, customer?.phone, fetchMyOrders]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,37 +118,22 @@ export function AccountPage() {
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/customer/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identifier: identifier.trim(),
-          password: loginPassword,
-        }),
+      const profile = await loginCustomerInFirestore({
+        identifier: identifier.trim(),
+        password: loginPassword,
       });
-      const data = (await res.json()) as {
-        customer?: {
-          id: string;
-          name: string;
-          phone: string;
-          email: string;
-          createdAt: string;
-        };
-        token?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.customer || !data.token) {
-        setAuthError(data.error || 'Invalid credentials.');
-        return;
-      }
-      setCustomerSession(data.customer, data.token);
+      setCustomerSession(profile, 'firestore-customer-session');
       setLoginPassword('');
       showToast(
         lang === 'bn' ? 'সফলভাবে লগইন হয়েছে' : 'Welcome back!',
         'success',
       );
-    } catch {
-      setAuthError('Unable to reach server. Please try again.');
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to sign in. Please check your credentials.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -199,32 +175,13 @@ export function AccountPage() {
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/customer/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: regName.trim(),
-          phone: cleanPhone,
-          email: regEmail.trim(),
-          password: regPassword,
-        }),
+      const profile = await registerCustomerInFirestore({
+        name: regName.trim(),
+        phone: cleanPhone,
+        email: regEmail.trim(),
+        password: regPassword,
       });
-      const data = (await res.json()) as {
-        customer?: {
-          id: string;
-          name: string;
-          phone: string;
-          email: string;
-          createdAt: string;
-        };
-        token?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.customer || !data.token) {
-        setAuthError(data.error || 'Could not create account.');
-        return;
-      }
-      setCustomerSession(data.customer, data.token);
+      setCustomerSession(profile, 'firestore-customer-session');
       setRegPassword('');
       showToast(
         lang === 'bn'
@@ -232,8 +189,10 @@ export function AccountPage() {
           : 'Account created! You can now track all your orders.',
         'success',
       );
-    } catch {
-      setAuthError('Unable to reach server. Please try again.');
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Could not create account.',
+      );
     } finally {
       setSubmitting(false);
     }

@@ -1,23 +1,23 @@
 # Security Specification — XH Fashion
 
 ## Data Invariants
-1. **Catalog Integrity**: Only verified administrators (`isAdmin()`) may create, update, or delete documents in `products`, `categories`, or `settings`. Public visitors may read catalog and storefront settings.
-2. **Order Creation & PII Isolation**: Any shopper may submit a new order (`create`) with valid Bangladeshi mobile format (`^01[3-9][0-9]{8}$`), non-empty item list, and `status == 'Pending'`, but only verified administrators may `get`, `list`, `update`, or `delete` orders (preventing PII exposure of phone numbers, addresses, and emails).
-3. **DBBL Payment Verification**: When `paymentMethod == 'DBBL'`, `transactionId` is mandatory (3–120 chars).
-4. **Immutable Audit Timestamps**: `createdAt` and `updatedAt` must match `request.time` on creation, `createdAt` is immutable on update, and `updatedAt` must equal `request.time` on update.
-5. **Strict Schema Enforcement**: Every collection enforces exact required and allowed key sets (`keys().hasAll` + `keys().hasOnly`), explicit type checks, and string/list size bounds to prevent shadow-field injection and resource exhaustion.
-6. **Storage Hardening**: Only verified administrators may upload or delete images in Firebase Storage, capped at 5 MB and restricted to `image/*` MIME types.
+1. **Catalog & Site Builder Integrity**: Only verified administrators (`isAdmin()` or atomic `hasValidPinBatch()`) may create, update, or delete documents in `products`, `categories`, or `settings`.
+2. **Passcode Gate Isolation**: `/adminGate/secret` is never readable or listable (`allow get, list: if false;`), and `/adminVault/{verifier}` is readable only when the requester supplies the exact SHA-256 `verifier` matching `/adminGate/secret`.
+3. **Zero-Plaintext Order PII**: Customer names, phone numbers, addresses, emails, and DBBL transaction IDs are encrypted client-side (`encryptedForAdmin` via RSA-OAEP+AES-GCM, `encryptedForCustomer` via PBKDF2+AES-GCM) before hitting `/orders/{orderId}`.
+4. **Customer Account Isolation**: Customer profiles in `/customers/{customerKey}` are encrypted with the customer's password via PBKDF2+AES-GCM, cannot be listed (`allow list: if false;`), and cannot be overwritten (`allow update, delete: if false;`).
+5. **Immutable Audit Timestamps**: `createdAt` and `updatedAt` must match `request.time` on creation, `createdAt` is immutable on update, and `updatedAt` must equal `request.time` on update.
+6. **Strict Schema Enforcement**: Every collection enforces exact required and allowed key sets (`keys().hasAll` + `keys().hasOnly`), explicit type checks, and string/list size bounds.
 
 ## Dirty Dozen Adversarial Payloads
 1. **Shadow Field Injection on Order Create**: `{ ..., "isPaid": true }` -> Rejected by `hasOnly`.
 2. **Forged Initial Order Status**: `{ ..., "status": "Delivered" }` -> Rejected by `status == 'Pending'`.
-3. **Invalid BD Phone Format**: `{ ..., "phone": "02123456789" }` -> Rejected by regex `^01[3-9][0-9]{8}$`.
-4. **DBBL Missing Transaction ID**: `{ ..., "paymentMethod": "DBBL", "transactionId": "" }` -> Rejected.
-5. **Unauthenticated Product Create**: Non-admin creating `/products/p1` -> Rejected by `isAdmin()`.
-6. **Spoofed Unverified Admin Email**: `token.email == 'tstonnew@gmail.com'` with `email_verified == false` -> Rejected.
-7. **Unauthenticated Order List Scrape**: Guest querying `/orders` -> Rejected by `allow list: if isAdmin()`.
+3. **Invalid Phone Hash Format**: `{ ..., "phoneHash": "123" }` -> Rejected by regex `^[0-9a-f]{64}$`.
+4. **Reading `/adminGate/secret` Directly**: Guest `getDoc` on `/adminGate/secret` -> Rejected (`allow get: if false`).
+5. **Unauthenticated Product Create Without Pin Batch**: Non-admin creating `/products/p1` -> Rejected by `isAdmin() || hasValidPinBatch()`.
+6. **Wrong Passcode Proof on `/adminProofs/current`**: Creating `/adminProofs/current` with wrong SHA-256 `verifier` -> Rejected.
+7. **Listing Customer Accounts**: Guest querying `/customers` -> Rejected (`allow list: if false`).
 8. **Oversized String Exhaustion**: Product `description` > 4000 chars or `id` > 128 chars -> Rejected.
 9. **Unbounded Array Exhaustion**: Product `images` list with 25 elements -> Rejected (`size() <= 10`).
-10. **Immutable `createdAt` Tampering**: Updating product with modified `createdAt` -> Rejected.
+10. **Immutable `createdAt` Tampering**: Updating product or order with modified `createdAt` -> Rejected.
 11. **Non-Admin Settings Manipulation**: Guest modifying `settings/store` `deliveryCharge: 0` -> Rejected.
 12. **Self-Assigned Admin Escalation**: Regular user creating `/admins/{uid}` -> Rejected.

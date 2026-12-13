@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidHex64(val) {
+      return val is string && val.size() == 64 && val.matches('^[0-9a-f]{64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -32,6 +36,26 @@ service cloud.firestore {
     function isAdmin() {
       return isBootstrappedAdmin()
         || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function hasValidPinBatch() {
+      return exists(/databases/$(database)/documents/adminGate/secret)
+        && existsAfter(/databases/$(database)/documents/adminProofs/current)
+        && getAfter(/databases/$(database)/documents/adminProofs/current).data.ts == request.time
+        && getAfter(/databases/$(database)/documents/adminProofs/current).data.verifier
+           == get(/databases/$(database)/documents/adminGate/secret).data.verifier;
+    }
+
+    function hasRecentPinProof() {
+      return exists(/databases/$(database)/documents/adminGate/secret)
+        && exists(/databases/$(database)/documents/adminProofs/current)
+        && get(/databases/$(database)/documents/adminProofs/current).data.verifier
+           == get(/databases/$(database)/documents/adminGate/secret).data.verifier
+        && get(/databases/$(database)/documents/adminProofs/current).data.ts >= request.time - duration.value(30, 's');
+    }
+
+    function isAuthorizedAdmin() {
+      return isAdmin() || hasValidPinBatch();
     }
 
     function isValidProduct(data) {
@@ -69,7 +93,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['name', 'slug', 'imageUrl', 'sortOrder', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9-]+$')
-        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 450000))
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -77,23 +101,21 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll([
-          'orderNumber', 'customerName', 'phone', 'address',
+          'orderNumber', 'phoneHash', 'encryptedForAdmin', 'encryptedForCustomer',
           'paymentMethod', 'items', 'subtotal', 'deliveryCharge',
           'total', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'orderNumber', 'customerName', 'phone', 'address', 'email',
-          'paymentMethod', 'transactionId', 'items', 'subtotal', 'deliveryCharge',
+          'orderNumber', 'customerId', 'phoneHash', 'encryptedForAdmin', 'encryptedForCustomer',
+          'paymentMethod', 'items', 'subtotal', 'deliveryCharge',
           'total', 'status', 'createdAt', 'updatedAt'
         ])
         && data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 40
-        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120
-        && data.phone is string && data.phone.size() == 11 && data.phone.matches('^01[3-9][0-9]{8}$')
-        && data.address is string && data.address.size() >= 5 && data.address.size() <= 500
-        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128))
+        && isValidHex64(data.phoneHash)
+        && data.encryptedForAdmin is string && data.encryptedForAdmin.size() >= 10 && data.encryptedForAdmin.size() <= 8000
+        && data.encryptedForCustomer is string && data.encryptedForCustomer.size() >= 10 && data.encryptedForCustomer.size() <= 8000
         && data.paymentMethod in ['COD', 'DBBL']
-        && (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 120))
-        && (data.paymentMethod == 'COD' || ('transactionId' in data && data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 120))
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
         && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
         && data.deliveryCharge is number && data.deliveryCharge >= 0 && data.deliveryCharge <= 100000
@@ -110,7 +132,13 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'deliveryCharge', 'freeShippingThreshold', 'dbblAccountNumber', 'dbblAccountName',
           'bannerImages', 'heroTitle', 'heroSubtitle', 'announcementText',
-          'contactPhone', 'contactEmail', 'contactAddress', 'updatedAt'
+          'contactPhone', 'contactEmail', 'contactAddress',
+          'popupEnabled', 'popupIntervalSeconds', 'popupDurationSeconds',
+          'popupTitle', 'popupOfferText', 'popupCountdownMinutes',
+          'popupAnimation', 'popupProductIds',
+          'themePreset', 'themeBgColor', 'themeSurfaceColor', 'themeAccentColor', 'themeTextColor',
+          'heroLayout', 'sectionOrder', 'sectionVisibility', 'sectionTitles', 'editorialPosts',
+          'updatedAt'
         ])
         && data.deliveryCharge is number && data.deliveryCharge >= 0 && data.deliveryCharge <= 100000
         && data.freeShippingThreshold is number && data.freeShippingThreshold >= 0 && data.freeShippingThreshold <= 10000000
@@ -123,7 +151,40 @@ service cloud.firestore {
         && (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 40))
         && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160))
         && (!('contactAddress' in data) || (data.contactAddress is string && data.contactAddress.size() <= 240))
+        && (!('popupEnabled' in data) || data.popupEnabled is bool)
+        && (!('popupIntervalSeconds' in data) || (data.popupIntervalSeconds is number && data.popupIntervalSeconds >= 5 && data.popupIntervalSeconds <= 3600))
+        && (!('popupDurationSeconds' in data) || (data.popupDurationSeconds is number && data.popupDurationSeconds >= 3 && data.popupDurationSeconds <= 120))
+        && (!('popupTitle' in data) || (data.popupTitle is string && data.popupTitle.size() <= 80))
+        && (!('popupOfferText' in data) || (data.popupOfferText is string && data.popupOfferText.size() <= 120))
+        && (!('popupCountdownMinutes' in data) || (data.popupCountdownMinutes is number && data.popupCountdownMinutes >= 0 && data.popupCountdownMinutes <= 1440))
+        && (!('popupAnimation' in data) || data.popupAnimation in ['slide-up', 'scale-pop', 'float-glow'])
+        && (!('popupProductIds' in data) || (data.popupProductIds is list && data.popupProductIds.size() <= 20 && (data.popupProductIds.size() == 0 || data.popupProductIds[0] is string)))
+        && (!('themePreset' in data) || data.themePreset in ['navy', 'black', 'light', 'custom'])
+        && (!('themeBgColor' in data) || (data.themeBgColor is string && data.themeBgColor.size() <= 16))
+        && (!('themeSurfaceColor' in data) || (data.themeSurfaceColor is string && data.themeSurfaceColor.size() <= 16))
+        && (!('themeAccentColor' in data) || (data.themeAccentColor is string && data.themeAccentColor.size() <= 16))
+        && (!('themeTextColor' in data) || (data.themeTextColor is string && data.themeTextColor.size() <= 16))
+        && (!('heroLayout' in data) || data.heroLayout in ['split-right', 'split-left', 'centered'])
+        && (!('sectionOrder' in data) || (data.sectionOrder is list && data.sectionOrder.size() <= 10 && (data.sectionOrder.size() == 0 || data.sectionOrder[0] is string)))
+        && (!('sectionVisibility' in data) || data.sectionVisibility is map)
+        && (!('sectionTitles' in data) || data.sectionTitles is map)
+        && (!('editorialPosts' in data) || (data.editorialPosts is list && data.editorialPosts.size() <= 6 && (data.editorialPosts.size() == 0 || data.editorialPosts[0] is map)))
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['salt', 'encryptedProfile', 'createdAt'])
+        && data.keys().hasOnly(['salt', 'encryptedProfile', 'createdAt'])
+        && data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 128
+        && data.encryptedProfile is string && data.encryptedProfile.size() >= 16 && data.encryptedProfile.size() <= 4000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEmailIndex(data) {
+      return data.keys().hasAll(['customerKey', 'createdAt'])
+        && data.keys().hasOnly(['customerKey', 'createdAt'])
+        && isValidHex64(data.customerKey)
+        && data.createdAt is timestamp;
     }
 
     function isValidAdmin(data) {
@@ -136,13 +197,13 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow get: if isValidId(productId);
-      allow list: if true;
-      allow create: if isAdmin()
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+      allow create: if isAuthorizedAdmin()
         && isValidId(productId)
         && isValidProduct(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isAuthorizedAdmin()
         && isValidId(productId)
         && isValidProduct(incoming())
         && incoming().createdAt == existing().createdAt
@@ -151,60 +212,136 @@ service cloud.firestore {
           'name', 'category', 'price', 'oldPrice', 'discount', 'description',
           'sizes', 'colors', 'images', 'stock', 'featured', 'newArrival', 'onSale', 'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(productId);
+      allow delete: if isAuthorizedAdmin() && isValidId(productId);
     }
 
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId);
-      allow list: if true;
-      allow create: if isAdmin()
+      allow list: if request.query.limit != null && request.query.limit <= 50;
+      allow create: if isAuthorizedAdmin()
         && isValidId(categoryId)
         && isValidCategory(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isAuthorizedAdmin()
         && isValidId(categoryId)
         && isValidCategory(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'imageUrl', 'sortOrder', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(categoryId);
+      allow delete: if isAuthorizedAdmin() && isValidId(categoryId);
     }
 
     match /orders/{orderId} {
-      allow get: if isAdmin() && isValidId(orderId);
-      allow list: if isAdmin();
+      allow get: if isValidId(orderId) && (isAdmin() || hasRecentPinProof() || resource == null || isValidHex64(resource.data.phoneHash));
+      allow list: if isAdmin()
+        || isValidHex64(resource.data.phoneHash)
+        || (hasRecentPinProof() && request.query.limit != null && request.query.limit <= 200);
       allow create: if isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().status == 'Pending'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isAuthorizedAdmin()
         && isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if isAdmin() && isValidId(orderId);
+      allow delete: if isAuthorizedAdmin() && isValidId(orderId);
     }
 
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
-      allow list: if true;
-      allow create: if isAdmin()
+      allow list: if request.query.limit != null && request.query.limit <= 20;
+      allow create: if isAuthorizedAdmin()
         && isValidId(settingId)
         && isValidSettings(incoming())
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
+      allow update: if isAuthorizedAdmin()
         && isValidId(settingId)
         && isValidSettings(incoming())
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'deliveryCharge', 'freeShippingThreshold', 'dbblAccountNumber', 'dbblAccountName',
           'bannerImages', 'heroTitle', 'heroSubtitle', 'announcementText',
-          'contactPhone', 'contactEmail', 'contactAddress', 'updatedAt'
+          'contactPhone', 'contactEmail', 'contactAddress',
+          'popupEnabled', 'popupIntervalSeconds', 'popupDurationSeconds',
+          'popupTitle', 'popupOfferText', 'popupCountdownMinutes',
+          'popupAnimation', 'popupProductIds',
+          'themePreset', 'themeBgColor', 'themeSurfaceColor', 'themeAccentColor', 'themeTextColor',
+          'heroLayout', 'sectionOrder', 'sectionVisibility', 'sectionTitles', 'editorialPosts',
+          'updatedAt'
         ]);
-      allow delete: if isAdmin() && isValidId(settingId);
+      allow delete: if isAuthorizedAdmin() && isValidId(settingId);
+    }
+
+    match /customers/{customerKey} {
+      allow get: if isValidId(customerKey) && isValidHex64(customerKey);
+      allow list: if false;
+      allow create: if isValidId(customerKey)
+        && isValidHex64(customerKey)
+        && isValidCustomer(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /customerEmailIndex/{emailHash} {
+      allow get: if isValidId(emailHash) && isValidHex64(emailHash);
+      allow list: if false;
+      allow create: if isValidId(emailHash)
+        && isValidHex64(emailHash)
+        && isValidEmailIndex(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /adminGate/public {
+      allow get: if resource == null || resource.data.salt is string;
+      allow list: if false;
+      allow create: if !exists(/databases/$(database)/documents/adminGate/public)
+        && incoming().keys().hasAll(['salt', 'rsaPublicKeyJwk', 'createdAt'])
+        && incoming().keys().hasOnly(['salt', 'rsaPublicKeyJwk', 'createdAt'])
+        && incoming().salt is string && incoming().salt.size() >= 16 && incoming().salt.size() <= 128
+        && incoming().rsaPublicKeyJwk is string && incoming().rsaPublicKeyJwk.size() >= 32 && incoming().rsaPublicKeyJwk.size() <= 4000
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /adminGate/secret {
+      allow get, list: if false;
+      allow create: if !exists(/databases/$(database)/documents/adminGate/secret)
+        && incoming().keys().hasAll(['verifier', 'createdAt'])
+        && incoming().keys().hasOnly(['verifier', 'createdAt'])
+        && isValidHex64(incoming().verifier)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /adminVault/{verifier} {
+      allow get: if isValidHex64(verifier)
+        && exists(/databases/$(database)/documents/adminGate/secret)
+        && verifier == get(/databases/$(database)/documents/adminGate/secret).data.verifier;
+      allow list: if false;
+      allow create: if isValidHex64(verifier)
+        && !exists(/databases/$(database)/documents/adminVault/$(verifier))
+        && incoming().keys().hasAll(['encryptedPrivateKey', 'iv', 'createdAt'])
+        && incoming().keys().hasOnly(['encryptedPrivateKey', 'iv', 'createdAt'])
+        && incoming().encryptedPrivateKey is string && incoming().encryptedPrivateKey.size() >= 16 && incoming().encryptedPrivateKey.size() <= 8000
+        && incoming().iv is string && incoming().iv.size() >= 8 && incoming().iv.size() <= 128
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /adminProofs/{proofId} {
+      allow get, list, delete: if false;
+      allow create, update: if proofId == 'current'
+        && incoming().keys().hasAll(['verifier', 'ts'])
+        && incoming().keys().hasOnly(['verifier', 'ts'])
+        && isValidHex64(incoming().verifier)
+        && incoming().ts == request.time
+        && exists(/databases/$(database)/documents/adminGate/secret)
+        && incoming().verifier == get(/databases/$(database)/documents/adminGate/secret).data.verifier;
     }
 
     match /admins/{adminId} {

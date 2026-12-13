@@ -18,6 +18,9 @@ export function isSafeUrl(url: string | undefined | null): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (trimmed.startsWith('/')) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed.length <= 450000;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';

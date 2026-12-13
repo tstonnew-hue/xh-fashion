@@ -3,9 +3,14 @@ import { Check, Clock, Flame, Save, Sparkles, Timer } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { PopupAnimation } from '../../types';
 import { formatTaka } from '../../utils/format';
+import { AdminSession, saveSettingsInFirestore } from '../../utils/firestoreStore';
 import { ProductImage } from '../ProductImage';
 
-export function AdminPopupTab({ adminToken }: { adminToken: string }) {
+export function AdminPopupTab({
+  adminSession,
+}: {
+  adminSession: AdminSession;
+}) {
   const { products, settings, refreshCatalog, showToast } = useStore();
 
   const [popupEnabled, setPopupEnabled] = useState(settings.popupEnabled);
@@ -64,13 +69,9 @@ export function AdminPopupTab({ adminToken }: { adminToken: string }) {
 
     setSaving(true);
     try {
-      const res = await fetch('/api/admin/settings', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
+      await saveSettingsInFirestore(
+        adminSession,
+        {
           popupEnabled,
           popupTitle:
             popupTitle.trim().slice(0, 80) || 'High-Demand Flash Offer',
@@ -80,12 +81,9 @@ export function AdminPopupTab({ adminToken }: { adminToken: string }) {
           popupIntervalSeconds: interval,
           popupDurationSeconds: duration,
           popupProductIds: selectedIds,
-        }),
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to save spotlight settings.');
-      }
+        },
+        settings,
+      );
       showToast('Animated offer pop-up schedule saved', 'success');
       await refreshCatalog();
     } catch (err) {

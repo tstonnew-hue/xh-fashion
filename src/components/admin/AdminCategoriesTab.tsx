@@ -4,9 +4,18 @@ import { useStore } from '../../context/StoreContext';
 import { Category } from '../../types';
 import { isSafeUrl, slugify } from '../../utils/format';
 import { uploadAdminImage } from '../../utils/storageUpload';
+import {
+  AdminSession,
+  deleteCategoryInFirestore,
+  saveCategoryInFirestore,
+} from '../../utils/firestoreStore';
 import { ProductImage } from '../ProductImage';
 
-export function AdminCategoriesTab({ adminToken }: { adminToken: string }) {
+export function AdminCategoriesTab({
+  adminSession,
+}: {
+  adminSession: AdminSession;
+}) {
   const { categories, refreshCatalog, showToast } = useStore();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -38,7 +47,7 @@ export function AdminCategoriesTab({ adminToken }: { adminToken: string }) {
     if (!file) return;
     setUploading(true);
     try {
-      const url = await uploadAdminImage(file, adminToken);
+      const url = await uploadAdminImage(file, adminSession.verifier);
       setImageUrl(url);
       showToast('Category image uploaded', 'success');
     } catch (err) {
@@ -69,28 +78,16 @@ export function AdminCategoriesTab({ adminToken }: { adminToken: string }) {
 
     setSaving(true);
     try {
-      const res = await fetch(
-        editingId
-          ? `/api/admin/categories/${editingId}`
-          : '/api/admin/categories',
+      await saveCategoryInFirestore(
+        adminSession,
         {
-          method: editingId ? 'PUT' : 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${adminToken}`,
-          },
-          body: JSON.stringify({
-            name: cleanName.slice(0, 80),
-            slug: cleanSlug.slice(0, 80),
-            imageUrl: imageUrl.trim().slice(0, 1000),
-            sortOrder: cleanOrder,
-          }),
+          name: cleanName.slice(0, 80),
+          slug: cleanSlug.slice(0, 80),
+          imageUrl: imageUrl.trim(),
+          sortOrder: cleanOrder,
         },
+        editingId || undefined,
       );
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to save category.');
-      }
       showToast(editingId ? 'Category updated' : 'Category created', 'success');
       resetForm();
       await refreshCatalog();
@@ -106,16 +103,7 @@ export function AdminCategoriesTab({ adminToken }: { adminToken: string }) {
 
   const handleDelete = async (id: string) => {
     try {
-      const res = await fetch(`/api/admin/categories/${id}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-        },
-      });
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        throw new Error(data.error || 'Failed to delete category.');
-      }
+      await deleteCategoryInFirestore(adminSession, id);
       setConfirmDeleteId(null);
       if (editingId === id) resetForm();
       showToast('Category deleted', 'info');

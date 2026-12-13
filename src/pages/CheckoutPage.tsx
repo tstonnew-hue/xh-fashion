@@ -9,8 +9,6 @@ import {
   ShoppingBag,
   Truck,
 } from 'lucide-react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db } from '../firebase';
 import { useStore } from '../context/StoreContext';
 import { PaymentMethod } from '../types';
 import {
@@ -21,6 +19,7 @@ import {
   validateEmailOptional,
 } from '../utils/format';
 import { t } from '../utils/i18n';
+import { placeOrderInFirestore } from '../utils/firestoreStore';
 import { ProductImage } from '../components/ProductImage';
 
 interface OrderConfirmation {
@@ -38,7 +37,6 @@ export function CheckoutPage() {
     settings,
     lang,
     customer,
-    customerToken,
     showToast,
     trackEvent,
   } = useStore();
@@ -134,42 +132,11 @@ export function CheckoutPage() {
       image: item.image,
     }));
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (customerToken) {
-      headers.Authorization = `Bearer ${customerToken}`;
-    }
-
     try {
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          id: orderId,
-          orderNumber,
-          customerName: fullName.trim().slice(0, 120),
-          phone: cleanPhone,
-          address: address.trim().slice(0, 500),
-          email: email.trim().slice(0, 160),
-          paymentMethod,
-          transactionId:
-            paymentMethod === 'DBBL' ? transactionId.trim().slice(0, 120) : '',
-          items: itemsPayload,
-        }),
-      });
-
-      const resData = (await res.json()) as {
-        order?: { id: string; orderNumber: string; total: number };
-        error?: string;
-      };
-
-      if (!res.ok || !resData.order) {
-        throw new Error(resData.error || 'Could not place your order.');
-      }
-
-      setDoc(doc(db, 'orders', orderId), {
+      const placed = await placeOrderInFirestore({
+        orderId,
         orderNumber,
+        customerId: customer?.id || '',
         customerName: fullName.trim().slice(0, 120),
         phone: cleanPhone,
         address: address.trim().slice(0, 500),
@@ -181,21 +148,18 @@ export function CheckoutPage() {
         subtotal: Math.round(cartSubtotal),
         deliveryCharge: Math.round(deliveryFee),
         total: Math.round(grandTotal),
-        status: 'Pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      });
 
       trackEvent('purchase', {
-        transaction_id: orderNumber,
-        value: resData.order.total,
+        transaction_id: placed.orderNumber,
+        value: placed.total,
         currency: 'BDT',
       });
       clearCart();
       setConfirmedOrder({
-        orderId: resData.order.id,
-        orderNumber: resData.order.orderNumber,
-        total: resData.order.total,
+        orderId: placed.id,
+        orderNumber: placed.orderNumber,
+        total: placed.total,
         paymentMethod,
       });
     } catch (err) {
